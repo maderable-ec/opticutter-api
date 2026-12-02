@@ -73,6 +73,10 @@ from src.modules.optimizations.patterns import (
     order_sheets,
     piece_instance_ids,
 )
+from src.modules.optimizations.pieces_spreadsheet import (
+    board_label,
+    build_pieces_template,
+)
 from src.modules.optimizations.price_levels import (
     apply_price_level,
     half_board_price,
@@ -406,6 +410,23 @@ class OptimizationService:
             hard_edge_cut_mm=settings.hard_edge_cut_mm,
             assembly_allowance_mm=settings.assembly_allowance_mm,
         )
+
+    def pieces_template(self) -> bytes:
+        """The Excel template a seller hands to a client to write a cut list in.
+
+        Built on every request: its Material list is today's active boards, by
+        name, as the web's import resolves them (``board_label``).
+        """
+        boards = (
+            self.db.query(ProductModel.name, ProductModel.code)
+            .filter(
+                ProductModel.type == ProductType.BOARD.value,
+                ProductModel.is_active.is_(True),
+            )
+            .order_by(ProductModel.name)
+            .all()
+        )
+        return build_pieces_template([board_label(n, c) for n, c in boards])
 
     def optimize_response(
         self,

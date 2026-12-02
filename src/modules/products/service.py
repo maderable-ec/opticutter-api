@@ -4,6 +4,7 @@ from fastapi import Depends
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from src.modules.optimizations.pricing import gross_price
 from src.modules.products.model import (
     ProductFamilyModel,
     ProductModel,
@@ -69,19 +70,6 @@ def normalize_family(value: Optional[str]) -> str:
     family) have to agree on it.
     """
     return (value or "").strip().casefold()
-
-
-def gross_price(net: Optional[float], tax_rate: float) -> Optional[float]:
-    """A catalog price with tax, rounded the way a quote rounds it.
-
-    Same arithmetic as ``build_pricing`` for a one-unit document: the tax is
-    rounded on its own and then added, so the number the catalog shows is the
-    total a quote for one of it would print. ``None`` stays ``None``: a level the
-    source never loaded has no price, net or gross.
-    """
-    if net is None:
-        return None
-    return round(net + round(net * tax_rate, 2), 2)
 
 
 class ProductService(CRUDService[ProductModel, ProductBase, ProductUpdate]):

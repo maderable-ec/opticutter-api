@@ -23,6 +23,16 @@ def require_phone(client: ClientModel) -> None:
         )
 
 
+def client_label(client: ClientModel) -> str:
+    """How a client reads in a history note: the name, then the cédula/RUC.
+
+    The identifier alone when no name was ever loaded (a client synced from
+    SIFAC can arrive like that).
+    """
+    name = " ".join(part for part in (client.first_name, client.last_name) if part)
+    return f"{name} ({client.identifier})" if name else client.identifier
+
+
 class ClientService(CRUDService[ClientModel, ClientCreate, ClientUpdate]):
     """Client CRUD + specific search queries."""
 

@@ -28,6 +28,7 @@ from src.modules.orders.schemas import (
     AttachmentResponse,
     CuttingPlanResponse,
     OrderBranchUpdate,
+    OrderClientUpdate,
     OrderExportResponse,
     OrderInvoiceUpdate,
     OrderPaymentCreate,
@@ -501,6 +502,33 @@ def change_order_branch(
         svc.change_branch(
             order_id,
             data.branch_id,
+            actor=staff_actor(current_user),
+            note=data.note,
+            branch_scope=branch_scope,
+        )
+    )
+
+
+@router.patch(
+    "/{order_id}/client",
+    response_model=DataResponse[OrderResponse],
+)
+def change_order_client(
+    order_id: int,
+    data: OrderClientUpdate,
+    svc: OrderService = Depends(order_service),
+    current_user: UserModel = Depends(require_permission("orders:write")),
+    branch_scope: Optional[int] = Depends(get_branch_scope),
+):
+    """Corrects the client of an order raised for the wrong one.
+
+    Admin/seller only, and only while ``confirmed``: from the queue on the order
+    is paid and invoiced under its client. The quote that minted it moves along.
+    """
+    return ok(
+        svc.change_client(
+            order_id,
+            data.client_id,
             actor=staff_actor(current_user),
             note=data.note,
             branch_scope=branch_scope,

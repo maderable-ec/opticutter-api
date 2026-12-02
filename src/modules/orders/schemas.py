@@ -5,6 +5,7 @@ from pydantic import Field, model_validator
 
 from src.modules.branches.schemas import BranchRefResponse
 from src.modules.clients.schemas import ClientResponse
+from src.modules.optimizations.pricing import gross_price
 from src.modules.optimizations.schemas import (
     AdditionalServiceLine,
     CutSegment,
@@ -192,6 +193,17 @@ class OrderBranchUpdate(CamelModel):
     note: Optional[str] = Field(default=None, max_length=512)
 
 
+class OrderClientUpdate(CamelModel):
+    """Corrects the client of a ``confirmed`` order (raised for the wrong one)."""
+
+    client_id: int = Field(..., description="The client the order belongs to")
+    note: Optional[str] = Field(
+        default=None,
+        max_length=512,
+        description="Why it changed; lands in the order's history",
+    )
+
+
 class OrderPriorityUpdate(CamelModel):
     """Marks (or unmarks) the order for priority attention on the workshop board."""
 
@@ -250,6 +262,18 @@ class OrderLineResponse(CamelModel):
     )
     unit_price_snapshot: float
     line_total: float
+    unit_price_with_tax: Optional[float] = Field(
+        default=None,
+        description=(
+            "unit_price_snapshot with the order's frozen tax rate (filled by "
+            "OrderResponse). Informative: the order's tax is rounded once on the "
+            "subtotal, so the lines with tax can drift a cent from the total"
+        ),
+    )
+    line_total_with_tax: Optional[float] = Field(
+        default=None,
+        description="line_total with the order's frozen tax rate (see above)",
+    )
     avg_efficiency: Optional[float] = None
     total_area_m2: Optional[float] = None
     linear_m: Optional[float] = Field(
@@ -528,6 +552,21 @@ class OrderResponse(CamelModel):
         "L is the pair along the height (its first measure)",
     )
     history: List[OrderStatusHistoryResponse] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _lines_with_tax(self) -> "OrderResponse":
+        """Prices each line with tax at the rate this order froze.
+
+        Here and not in the web, which never recomputes money (a cent of
+        rounding between Python and JS), and not stored: it is a reading of two
+        frozen numbers, the line and the rate.
+        """
+        for line in self.lines:
+            line.unit_price_with_tax = gross_price(
+                line.unit_price_snapshot, self.tax_rate
+            )
+            line.line_total_with_tax = gross_price(line.line_total, self.tax_rate)
+        return self
 
 
 class PlacedPieceResponse(CamelModel):
