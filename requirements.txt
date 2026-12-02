@@ -24,3 +24,9 @@ pypdf==5.1.0
 bcrypt==4.2.1
 PyJWT==2.10.1
 email-validator==2.2.0
+# The optimizer's pieces template for clients (.xlsx) and the reader for the
+# filled copy they send back (src/modules/optimizations/pieces_spreadsheet.py).
+# Pure Python. defusedxml is not optional: openpyxl only parses with it when it
+# is installed, and an uploaded workbook is untrusted XML.
+openpyxl==3.1.5
+defusedxml==0.7.1

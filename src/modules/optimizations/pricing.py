@@ -28,6 +28,21 @@ from typing import Optional
 from src.modules.optimizations.schemas import PRICE_LEVEL_NAMES
 
 
+def gross_price(net: Optional[float], tax_rate: float) -> Optional[float]:
+    """A net amount with tax, rounded the way a quote rounds it.
+
+    Same arithmetic as ``build_pricing`` for a one-line document: the tax is
+    rounded on its own and then added, so a catalog price or an order line shows
+    the total a document holding only it would print. Read beside a whole
+    document it can drift a cent from that document's total, whose tax is
+    rounded ONCE on the subtotal. ``None`` stays ``None``: a level the source
+    never loaded has no price, net or gross.
+    """
+    if net is None:
+        return None
+    return round(net + round(net * tax_rate, 2), 2)
+
+
 def build_pricing(
     payload: dict,
     price_level: int = 1,

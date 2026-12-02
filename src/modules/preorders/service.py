@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from src.modules.branches.service import resolve_branch_for_create
 from src.modules.clients.model import ClientModel
+from src.modules.clients.service import client_label, require_phone
 from src.modules.optimizations.pricing import build_pricing
 from src.modules.optimizations.schemas import (
     OptimizeRequest,
@@ -355,9 +356,13 @@ class PreOrderService(BranchScopedMixin):
         preorder = self.get_scoped_or_404(preorder_id, branch_scope)
         self._ensure_open(preorder)
         fields = data.model_dump(exclude_unset=True)
-        if data.client_id is not None:
-            if self.db.get(ClientModel, data.client_id) is None:
-                raise EntityNotFoundError("Client", data.client_id)
+        # The same gates as ``change_client``, so a client sent here is no
+        # second door with laxer rules; checked now, assigned with the rest.
+        new_client = (
+            self._client_change_target(preorder, data.client_id)
+            if data.client_id is not None
+            else None
+        )
         inputs_changed = data.materials is not None or data.requirements is not None
         next_materials = (
             [m.model_dump(mode="json") for m in data.materials]
@@ -424,8 +429,8 @@ class PreOrderService(BranchScopedMixin):
             data.variant if data.variant is not None else preorder.variant or 0,
             next_adjustments,
         )
-        if data.client_id is not None:
-            preorder.client_id = data.client_id
+        if new_client is not None:
+            self._apply_client_change(preorder, new_client, actor)
         if inputs_changed:
             preorder.materials = next_materials
             preorder.requirements = next_requirements
@@ -458,6 +463,76 @@ class PreOrderService(BranchScopedMixin):
         self.db.commit()
         self.db.refresh(preorder)
         return preorder
+
+    def change_client(
+        self,
+        preorder_id: int,
+        client_id: int,
+        actor: Optional[Actor] = None,
+        branch_scope: Optional[int] = None,
+    ) -> PreOrderModel:
+        """Corrects the client of an open pre-order: the seller picked the wrong one.
+
+        Leaves the status and the review link alone on purpose. The seller sends
+        that link by hand to the person they are dealing with, so what was wrong
+        is the record, not who holds the link -- and the public review reads the
+        client live, so the same link now shows the right one. Nothing is
+        recomputed either: the client is not in the optimization hash and carries
+        no price level. Idempotent: the same client changes nothing.
+        """
+        actor = actor or system_actor()
+        preorder = self.get_scoped_or_404(preorder_id, branch_scope)
+        self._ensure_open(preorder)
+        new_client = self._client_change_target(preorder, client_id)
+        if new_client is None:
+            return preorder
+        self._apply_client_change(preorder, new_client, actor)
+        preorder.updated_by = actor.user_id
+        self.db.commit()
+        self.db.refresh(preorder)
+        return preorder
+
+    def _client_change_target(
+        self, preorder: PreOrderModel, client_id: int
+    ) -> Optional[ClientModel]:
+        """The client an open pre-order may move to, or ``None`` if it is the same.
+
+        Gates only (rule 7: nothing is assigned here):
+
+        - the client exists;
+        - once the quote left ``draft`` it was sent through a review link, which
+          is only issued to a client with a phone (``review_service.generate``),
+          so the new one needs one too;
+        - the per-client cap on open quotes counts this one for the new client.
+        """
+        if client_id == preorder.client_id:
+            return None
+        client = self.db.get(ClientModel, client_id)
+        if client is None:
+            raise EntityNotFoundError("Client", client_id)
+        if preorder.status != PreOrderStatus.draft.value:
+            require_phone(client)
+        self._enforce_open_cap(client_id, preorder.branch_id)
+        return client
+
+    def _apply_client_change(
+        self, preorder: PreOrderModel, client: ClientModel, actor: Actor
+    ) -> None:
+        """Moves the pre-order to ``client`` with an audit row (the caller commits).
+
+        A history row with ``from == to``, the shape a non-transition takes in
+        the orders' history too: the status does not move, the note says what did.
+        """
+        previous = preorder.client
+        status = PreOrderStatus(preorder.status)
+        self._record_transition(
+            preorder,
+            status.value,
+            status,
+            actor,
+            note=f"Cliente cambiado: {client_label(previous)} → {client_label(client)}",
+        )
+        preorder.client = client
 
     def delete(self, preorder_id: int, branch_scope: Optional[int] = None) -> None:
         """Deletes a pre-order (unless already confirmed: it has a live order)."""

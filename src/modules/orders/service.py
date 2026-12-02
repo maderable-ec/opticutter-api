@@ -9,7 +9,7 @@ from src.modules.branches.model import BranchModel
 from src.modules.branches.service import resolve_branch_for_create
 from src.modules.clients.model import ClientModel
 from src.modules.clients.schemas import ClientResponse
-from src.modules.clients.service import require_phone
+from src.modules.clients.service import client_label, require_phone
 from src.modules.inventory.service import StockService
 from src.modules.notifications.emitter import (
     notify_activity_paused,
@@ -90,7 +90,7 @@ from src.modules.orders.schemas import (
 # Model only, never the pre-order service: ``preorders`` imports ``orders`` and
 # not the other way round, and ``preorders/model.py`` imports neither -- which is
 # what keeps this from being a cycle.
-from src.modules.preorders.model import PreOrderModel
+from src.modules.preorders.model import PreOrderModel, PreOrderStatusHistoryModel
 from src.modules.settings.service import SettingsService
 from src.modules.users.model import UserModel
 from src.shared.audit import Actor, system_actor
@@ -1734,6 +1734,82 @@ class OrderService(BranchScopedMixin):
             to_branch_name=target_branch_name,
             actor=actor,
         )
+        return order
+
+    def change_client(
+        self,
+        order_id: int,
+        client_id: int,
+        actor: Optional[Actor] = None,
+        note: Optional[str] = None,
+        branch_scope: Optional[int] = None,
+    ) -> OrderModel:
+        """Corrects the client of an order the seller raised for the wrong one.
+
+        Only while ``confirmed``: from the queue on, the order was paid and
+        invoiced in SIFAC under its client, and that invoice is not ours to
+        rewrite. Every gate runs before anything is assigned (rule 7): the client
+        exists, has the phone an order needs (``create`` asks for it too), and
+        the move does not land on an active identical order of that client -- the
+        dedupe key carries the client. The quote(s) that minted it move along in
+        the same commit: a confirmed quote shows its order's plan, but reads the
+        client off its own FK, and every quote landing on an order shares its
+        client. Documents and labels read the client live, so they follow.
+        Idempotent: the same client changes nothing.
+        """
+        actor = actor or system_actor()
+        order = self.get_scoped_or_404(order_id, branch_scope)
+        current = OrderStatus(order.status)
+        if current != OrderStatus.confirmed:
+            raise BusinessRuleError(
+                "Solo se puede cambiar el cliente de una orden confirmada (antes "
+                "del cobro y la factura)"
+            )
+        if client_id == order.client_id:
+            return order
+        client = self.db.get(ClientModel, client_id)
+        if client is None:
+            raise EntityNotFoundError("Client", client_id)
+        require_phone(client)
+        dup = self._find_active_duplicate(
+            order.branch_id,
+            client_id,
+            order.optimization_hash,
+            order.additional_services_total or 0.0,
+            order.subtotal or 0.0,
+            order.total or 0.0,
+        )
+        if dup is not None and dup.id != order.id:
+            raise ConflictError("Ese cliente ya tiene una orden activa idéntica")
+        change = (
+            f"Cliente cambiado: {client_label(order.client)} → {client_label(client)}"
+        )
+        order.client = client
+        order.history.append(
+            OrderStatusHistoryModel(
+                from_status=current.value,
+                to_status=current.value,
+                actor=actor.type,
+                actor_user_id=actor.user_id,
+                actor_label=actor.label,
+                note=f"{change} · {note}" if note else change,
+            )
+        )
+        for preorder in order.preorders:
+            preorder.client = client
+            preorder.updated_by = actor.user_id
+            preorder.history.append(
+                PreOrderStatusHistoryModel(
+                    from_status=preorder.status,
+                    to_status=preorder.status,
+                    actor=actor.type,
+                    actor_user_id=actor.user_id,
+                    actor_label=actor.label,
+                    note=f"{change} (en su orden {order.code})",
+                )
+            )
+        self.db.commit()
+        self.db.refresh(order)
         return order
 
     def _branch_name(self, branch_id: int) -> Optional[str]:

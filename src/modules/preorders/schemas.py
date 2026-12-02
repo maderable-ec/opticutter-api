@@ -96,12 +96,21 @@ class PreOrderCreate(CamelModel):
 
 
 class PreOrderUpdate(CamelModel):
-    """Edit an open pre-order (only while ``draft``/``sent``). Everything optional."""
+    """Edit an open pre-order (``draft``/``sent``/``changes_requested``).
+
+    Everything optional.
+    """
 
     materials: Optional[List[MaterialInput]] = Field(default=None, min_length=1)
     requirements: Optional[List[Requirement]] = Field(default=None, min_length=1)
     additional_services: Optional[List[AdditionalServiceLine]] = Field(default=None)
-    client_id: Optional[int] = None
+    client_id: Optional[int] = Field(
+        default=None,
+        description=(
+            "Same rules as PATCH /preorders/{id}/client, which is the way to "
+            "change only the client"
+        ),
+    )
     price_level: Optional[int] = Field(default=None, ge=1, le=3)
     variant: Optional[int] = Field(default=None, ge=0, le=1000)
     layout_adjustments: Optional[List[LayoutAdjustment]] = Field(
@@ -114,6 +123,12 @@ class PreOrderUpdate(CamelModel):
     )
     notes: Optional[str] = Field(default=None, max_length=512)
     source: Optional[str] = Field(default=None, max_length=32)
+
+
+class PreOrderClientUpdate(CamelModel):
+    """Corrects the client of an open pre-order (the seller picked the wrong one)."""
+
+    client_id: int = Field(..., description="The client the quote belongs to")
 
 
 class PreOrderStatusHistoryResponse(CamelModel):

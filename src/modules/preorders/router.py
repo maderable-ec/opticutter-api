@@ -9,6 +9,7 @@ from src.modules.preorders.review_service import (
     preorder_review_service,
 )
 from src.modules.preorders.schemas import (
+    PreOrderClientUpdate,
     PreOrderCreate,
     PreOrderResponse,
     PreOrderSummaryResponse,
@@ -182,13 +183,40 @@ def update_preorder(
     current_user: UserModel = Depends(get_current_user),
     branch_scope: Optional[int] = Depends(get_branch_scope),
 ):
-    """Edits an open pre-order (draft/sent)."""
+    """Edits an open pre-order (draft/sent/changes_requested)."""
     return ok(
         _detail(
             svc,
             svc.update(
                 preorder_id,
                 data,
+                actor=staff_actor(current_user),
+                branch_scope=branch_scope,
+            ),
+        )
+    )
+
+
+@router.patch("/{preorder_id}/client", response_model=DataResponse[PreOrderResponse])
+def change_preorder_client(
+    preorder_id: int,
+    data: PreOrderClientUpdate,
+    svc: PreOrderService = Depends(preorder_service),
+    current_user: UserModel = Depends(get_current_user),
+    branch_scope: Optional[int] = Depends(get_branch_scope),
+):
+    """Corrects the client of an open pre-order (draft/sent/changes_requested).
+
+    Keeps the status and the review link: the same link shows the new client.
+    Once the quote left ``draft`` the new client needs a phone, and the
+    per-client cap on open quotes applies to it. Leaves a history entry.
+    """
+    return ok(
+        _detail(
+            svc,
+            svc.change_client(
+                preorder_id,
+                data.client_id,
                 actor=staff_actor(current_user),
                 branch_scope=branch_scope,
             ),

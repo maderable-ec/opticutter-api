@@ -1037,6 +1037,23 @@ class CutRulesResponse(CamelModel):
     )
 
 
+class SpreadsheetRowsResponse(CamelModel):
+    """An uploaded workbook as rows of text, for the web's piece import.
+
+    Nothing is interpreted: the import (``piecesCsv`` in the web) reads these
+    rows exactly as it reads a range pasted from Excel.
+    """
+
+    sheet: str = Field(..., description="The sheet that was read")
+    rows: List[List[str]] = Field(
+        ...,
+        description=(
+            "Non-empty rows, header included, with the empty cells at the end "
+            "of each row dropped"
+        ),
+    )
+
+
 class OptimizeResponse(CamelModel):
     id: Optional[int] = Field(
         default=None,
