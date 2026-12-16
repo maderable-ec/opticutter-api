@@ -9,6 +9,7 @@ from src.modules.preorders.review_service import (
     preorder_review_service,
 )
 from src.modules.preorders.schemas import (
+    PreOrderBranchUpdate,
     PreOrderClientUpdate,
     PreOrderCreate,
     PreOrderResponse,
@@ -217,6 +218,33 @@ def change_preorder_client(
             svc.change_client(
                 preorder_id,
                 data.client_id,
+                actor=staff_actor(current_user),
+                branch_scope=branch_scope,
+            ),
+        )
+    )
+
+
+@router.patch("/{preorder_id}/branch", response_model=DataResponse[PreOrderResponse])
+def change_preorder_branch(
+    preorder_id: int,
+    data: PreOrderBranchUpdate,
+    svc: PreOrderService = Depends(preorder_service),
+    current_user: UserModel = Depends(get_current_user),
+    branch_scope: Optional[int] = Depends(get_branch_scope),
+):
+    """Corrects the branch of an open pre-order (draft/sent/changes_requested).
+
+    Keeps the status and the review link; the order a confirm creates is born
+    in the new branch. The target must be active, and the per-client cap on
+    open quotes is counted there. Leaves a history entry.
+    """
+    return ok(
+        _detail(
+            svc,
+            svc.change_branch(
+                preorder_id,
+                data.branch_id,
                 actor=staff_actor(current_user),
                 branch_scope=branch_scope,
             ),

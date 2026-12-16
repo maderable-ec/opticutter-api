@@ -5,8 +5,8 @@ it, and the seller imports the file in the optimizer. Two halves, both pure
 (bytes in, bytes or cells out; the router gives them the catalog):
 
 - ``build_pieces_template`` writes the workbook. It is built per request,
-  because the Material list is the LIVE catalog of active boards -- the one
-  thing a static file could not carry.
+  because the Material list is the LIVE catalog of active MDP boards -- the
+  one thing a static file could not carry.
 - ``read_spreadsheet_rows`` turns an uploaded workbook into rows of text and
   nothing more. What those rows MEAN (which column is which, how a Canto reads,
   which board a Material names) stays in the web's import, the single place the
@@ -44,7 +44,8 @@ TEMPLATE_COLUMNS: Tuple[Tuple[str, int, str], ...] = (
     (
         "Material",
         46,
-        "Elige el tablero de la lista o escribe el que quieres (color y espesor).",
+        "Elige el tablero MDP de la lista o escribe el que quieres (color y "
+        "espesor).",
     ),
     (
         "Largo (mm)",
@@ -121,8 +122,9 @@ def build_pieces_template(board_labels: Sequence[str]) -> bytes:
     """The client's workbook: «Despiece» to fill, «Instrucciones», and the
     hidden «Materiales» the Material drop-down reads.
 
-    ``board_labels`` are the active boards as ``board_label`` writes them, in
-    the order the list should show. With none, the Material column is free text.
+    ``board_labels`` are the boards to list (today, the active MDP ones) as
+    ``board_label`` writes them, in the order the list should show. With none,
+    the Material column is free text.
     """
     wb = Workbook()
     sheet = wb.active
@@ -249,7 +251,10 @@ _INSTRUCTIONS: Tuple[Tuple[str, str], ...] = (
     ),
     ("", "text"),
     ("Columnas", "section"),
-    ("Material: elige el tablero de la lista o escribe el que quieres.", "text"),
+    (
+        "Material: elige el tablero MDP de la lista o escribe el que quieres.",
+        "text",
+    ),
     (
         "Largo (mm): la medida que va en la dirección de la veta del tablero.",
         "text",

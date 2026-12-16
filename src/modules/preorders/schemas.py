@@ -131,6 +131,12 @@ class PreOrderClientUpdate(CamelModel):
     client_id: int = Field(..., description="The client the quote belongs to")
 
 
+class PreOrderBranchUpdate(CamelModel):
+    """Corrects the branch of an open pre-order (raised in the wrong one)."""
+
+    branch_id: int = Field(..., description="The branch the quote belongs to")
+
+
 class PreOrderStatusHistoryResponse(CamelModel):
     """Audit entry for a pre-order status transition."""
 
