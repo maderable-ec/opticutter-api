@@ -59,7 +59,7 @@ def pieces_template(svc: OptimizationService = Depends(optimization_service)):
     """The Excel template for a client to write their cut list in (.xlsx).
 
     «Despiece» with one column per field and drop-downs (the Material list is
-    today's active boards), «Instrucciones», and a hidden «Materiales». The
+    today's active MDP boards), «Instrucciones», and a hidden «Materiales». The
     filled copy comes back through ``POST /optimize/spreadsheet-rows``.
     """
     return Response(

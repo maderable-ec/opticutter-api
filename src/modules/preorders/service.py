@@ -6,6 +6,7 @@ from fastapi import Depends
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy.orm import Session, joinedload
 
+from src.modules.branches.model import BranchModel
 from src.modules.branches.service import resolve_branch_for_create
 from src.modules.clients.model import ClientModel
 from src.modules.clients.service import client_label, require_phone
@@ -534,6 +535,55 @@ class PreOrderService(BranchScopedMixin):
         )
         preorder.client = client
 
+    def change_branch(
+        self,
+        preorder_id: int,
+        branch_id: int,
+        actor: Optional[Actor] = None,
+        branch_scope: Optional[int] = None,
+    ) -> PreOrderModel:
+        """Corrects the branch of an open pre-order: it was raised in the wrong one.
+
+        Same shape as ``change_client``, and for the same reasons it leaves the
+        status and the review link alone: the public review reads the branch
+        live (the letterhead too), and the order a confirm mints is born in the
+        branch the quote is in by then. Nothing is recomputed: the branch is not
+        in the optimization hash. Idempotent: the same branch changes nothing.
+
+        Gates first, all of them before anything is assigned (rule 7):
+
+        - the quote is open;
+        - the target exists and is active (``resolve_branch_for_create``, the
+          rule a creation follows);
+        - the per-client cap on open quotes is counted per branch, so it is
+          counted in the target for this quote's client.
+        """
+        actor = actor or system_actor()
+        preorder = self.get_scoped_or_404(preorder_id, branch_scope)
+        self._ensure_open(preorder)
+        target_id = resolve_branch_for_create(self.db, None, branch_id)
+        if target_id == preorder.branch_id:
+            return preorder
+        self._enforce_open_cap(preorder.client_id, target_id)
+        # In the identity map already: the resolver fetched it.
+        target = self.db.get(BranchModel, target_id)
+        status = PreOrderStatus(preorder.status)
+        self._record_transition(
+            preorder,
+            status.value,
+            status,
+            actor,
+            note=(
+                f"Sucursal cambiada: {_branch_label(preorder.branch)} → "
+                f"{_branch_label(target)}"
+            ),
+        )
+        preorder.branch = target
+        preorder.updated_by = actor.user_id
+        self.db.commit()
+        self.db.refresh(preorder)
+        return preorder
+
     def delete(self, preorder_id: int, branch_scope: Optional[int] = None) -> None:
         """Deletes a pre-order (unless already confirmed: it has a live order)."""
         preorder = self.get_scoped_or_404(preorder_id, branch_scope)
@@ -758,6 +808,11 @@ class PreOrderService(BranchScopedMixin):
                 f"El cliente ya tiene {active} pre-orden(es) abierta(s); "
                 "ciérrelas o espere a que expiren antes de crear otra."
             )
+
+
+def _branch_label(branch: BranchModel) -> str:
+    """How a branch reads in a history note: name and code, like ``client_label``."""
+    return f"{branch.name} ({branch.code})"
 
 
 def preorder_service(db: Session = Depends(get_db)) -> PreOrderService:

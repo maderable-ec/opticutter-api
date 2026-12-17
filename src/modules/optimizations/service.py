@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from fastapi import Depends
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from src.cutting import (
@@ -112,7 +113,7 @@ from src.modules.optimizations.whole_boards import apply_whole_boards
 from src.modules.optimizations.workshop_codes import with_piece_workshop_codes
 from src.modules.products.model import ProductModel, ProductType
 from src.modules.products.service import ProductService
-from src.modules.products.types.board import HalfBoardSplit
+from src.modules.products.types.board import BoardSubtype, HalfBoardSplit
 from src.modules.settings.service import SettingsService
 from src.shared.cache import cache
 from src.shared.config import config
@@ -414,14 +415,22 @@ class OptimizationService:
     def pieces_template(self) -> bytes:
         """The Excel template a seller hands to a client to write a cut list in.
 
-        Built on every request: its Material list is today's active boards, by
-        name, as the web's import resolves them (``board_label``).
+        Built on every request: its Material list is today's active MDP boards,
+        by name, as the web's import resolves them (``board_label``). Only MDP,
+        by business decision: it is what a client orders cut; the rest of the
+        catalog (MDF, OSB, plywood...) is still quoted, but the seller picks it.
+        A board with no subtype (registered by hand) is left out too. Not a
+        rule on the import: a client may still type another board, and the
+        seller maps it there.
         """
         boards = (
             self.db.query(ProductModel.name, ProductModel.code)
             .filter(
                 ProductModel.type == ProductType.BOARD.value,
                 ProductModel.is_active.is_(True),
+                # Lower-cased like the catalog listing's subtype filter.
+                func.lower(ProductModel.attributes["subtype"].as_string())
+                == BoardSubtype.MDP.value.lower(),
             )
             .order_by(ProductModel.name)
             .all()
