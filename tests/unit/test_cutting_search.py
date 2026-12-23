@@ -59,9 +59,11 @@ import pytest
 
 from src.cutting import (
     BinSpec,
+    CuttingLayout,
     CuttingParameters,
     ExactConfig,
     Piece,
+    PlacedPiece,
     SearchBudget,
     exact,
     optimize_bins,
@@ -70,6 +72,7 @@ from src.cutting.search import (
     ExactBudget,
     _Searcher,
     fill_finite_bins_max_yield,
+    merge_half_pairs,
 )
 from tests.unit.cutting_invariants import assert_valid_layouts
 
@@ -1107,3 +1110,99 @@ def test_preorder_132_bills_two_boards_and_a_half():
     assert cost == pytest.approx(
         2 * IBIZA_FULL.cost_per_unit + IBIZA_HALF.cost_per_unit, abs=0.01
     )
+
+
+# Pre-order 1091: 14 pieces filling ~94% of the usable MDP 2.44x2.07 board. No
+# constructor packs the whole board, so the search closed on two halves -- which
+# cost more than the board they are cut from.
+PREORDER_1091 = [
+    (500, 1100, 1, True),
+    (500, 855, 1, True),
+    (500, 1085, 1, True),
+    (1000, 1100, 1, True),
+    (500, 555, 1, True),
+    (70, 525, 2, True),
+    (500, 525, 2, True),
+    (500, 970, 1, True),
+    (200, 970, 1, True),
+    (500, 430, 2, True),
+    (100, 430, 1, True),
+]
+NIEVE_PRICE = 58.913043
+
+
+def _nieve(half_cost=30.93, *, short_side=False):
+    """The board of pre-order 1091 and its half, split along either axis."""
+    full = BinSpec("board", 2070, 2440, 15, NIEVE_PRICE)
+    width, height = (2070, 1220) if short_side else (1035, 2440)
+    return full, BinSpec("board", width, height, 15, half_cost, half_board=True)
+
+
+def _half_sheet(half, rects, number):
+    """A half holding ``(x, y, width, height)`` rectangles, as the search emits it."""
+    return CuttingLayout(
+        material=half.to_material(),
+        placed_pieces=[
+            PlacedPiece(Piece(f"h{number}-{i}", w, h), x, y, w, h)
+            for i, (x, y, w, h) in enumerate(rects)
+        ],
+        sheet_number=number,
+    )
+
+
+@pytest.mark.parametrize("seed", [0, 4])
+def test_preorder_1091_bills_one_board_not_two_halves(seed):
+    layouts, unplaced = optimize_bins(
+        _pieces(PREORDER_1091), _nieve(), cutting_params=PARAMS_KERF4, seed=seed
+    )
+
+    assert_valid_layouts(
+        layouts, unplaced, PARAMS_KERF4, _total_instances(PREORDER_1091)
+    )
+    assert unplaced == []
+    assert [lay.material.half_board for lay in layouts] == [False]
+    assert layouts[0].material.cost_per_unit == NIEVE_PRICE
+
+
+@pytest.mark.parametrize("short_side", [False, True])
+def test_two_full_halves_become_their_board_on_either_axis(short_side):
+    """The worst case: each half filled to its last usable millimetre."""
+    full, half = _nieve(short_side=short_side)
+    rect = (10, 10, half.width - 20, half.height - 20)
+    pair = [_half_sheet(half, [rect], n) for n in (1, 2)]
+
+    merged = merge_half_pairs(pair, [full, half], PARAMS_KERF4)
+
+    assert_valid_layouts(merged, [], PARAMS_KERF4, 2)
+    assert [lay.material.half_board for lay in merged] == [False]
+
+
+def test_three_halves_become_a_board_and_a_half():
+    full, half = _nieve()
+    halves = [_half_sheet(half, [(10, 10, 900, 2000)], n) for n in (1, 2, 3)]
+
+    merged = merge_half_pairs(halves, [full, half], PARAMS_KERF4)
+
+    assert [lay.material.half_board for lay in merged] == [False, True]
+    assert [lay.sheet_number for lay in merged] == [1, 2]
+
+
+@pytest.mark.parametrize(
+    ("half_cost", "sheets"), [(NIEVE_PRICE / 2, 1), (NIEVE_PRICE * 0.45, 2)]
+)
+def test_halves_merge_on_a_tie_but_never_when_the_board_costs_more(half_cost, sheets):
+    full, half = _nieve(half_cost)
+    pair = [_half_sheet(half, [(10, 10, 900, 2000)], n) for n in (1, 2)]
+
+    assert len(merge_half_pairs(pair, [full, half], PARAMS_KERF4)) == sheets
+
+
+def test_untrimmed_halves_with_no_room_for_the_blade_stay_apart():
+    """Without trims, two flush halves leave nothing for the separating cut."""
+    params = CuttingParameters(
+        kerf=4, top_trim=0, bottom_trim=0, left_trim=0, right_trim=0
+    )
+    full, half = _nieve()
+    pair = [_half_sheet(half, [(0, 0, 1035, 2440)], n) for n in (1, 2)]
+
+    assert merge_half_pairs(pair, [full, half], params) == pair

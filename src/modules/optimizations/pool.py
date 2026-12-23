@@ -39,6 +39,7 @@ from src.cutting.search import (
     downgrade_layout_to_half,
     fill_finite_bins_max_yield,
     finite_plan_objective,
+    merge_half_pairs,
     optimize_bins,
 )
 from src.modules.optimizations.materials import ResolvedMaterial
@@ -127,6 +128,17 @@ def _plan_bill(plan: Tuple[List[CuttingLayout], List[Piece]]) -> Tuple[int, floa
     return len(unplaced), sum(layout.material.cost_per_unit for layout in layouts)
 
 
+def _board_spec(primary: ResolvedMaterial) -> BinSpec:
+    """The whole catalog board as an unlimited bin."""
+    return BinSpec(
+        key=primary.key,
+        width=primary.width,
+        height=primary.height,
+        thickness=primary.thickness,
+        cost_per_unit=primary.cost_per_unit,
+    )
+
+
 def _fill_catalog(
     primary: ResolvedMaterial,
     pieces: List[Piece],
@@ -160,13 +172,7 @@ def _fill_catalog(
     """
     if not pieces or max_sheets <= 0:
         return [], pieces
-    spec = BinSpec(
-        key=primary.key,
-        width=primary.width,
-        height=primary.height,
-        thickness=primary.thickness,
-        cost_per_unit=primary.cost_per_unit,
-    )
+    spec = _board_spec(primary)
     kwargs = dict(
         cutting_params=cutting_params,
         budget=budget,
@@ -184,8 +190,14 @@ def _fill_catalog(
 
     layouts, unplaced = optimize_bins(pieces, [spec], **kwargs)
     full_only = (
-        _apply_half_downgrade(
-            layouts, half_spec, cutting_params, seed, min_rect_size, exact_config
+        _settle_halves(
+            layouts,
+            primary,
+            half_spec,
+            cutting_params,
+            seed,
+            min_rect_size,
+            exact_config,
         ),
         unplaced,
     )
@@ -238,8 +250,8 @@ def _catalog_first(
     ``Nc`` = boards needed catalog-only (upper bound). We look for the smallest
     ``k`` in ``0..Nc`` where ``k`` catalog boards + the offcuts place every piece,
     so the residual (the tail that would otherwise sit on a bought board) lands on
-    the client's offcuts. ``k = Nc`` always works (catalog alone fits all), so a
-    solution is guaranteed.
+    the client's offcuts. When no ``k`` works, the catalog-only plan is the
+    answer.
     """
     catalog_only, oversized = _fill_catalog(
         primary,
@@ -272,7 +284,8 @@ def _catalog_first(
         if not remaining:
             return catalog_layouts + offcut_layouts, oversized
 
-    # Unreachable (k = nc places everything on catalog); guard for safety.
+    # ``nc`` counts sheets AFTER two halves were merged into a board, and a
+    # search capped at ``nc`` sheets may not find that plan again.
     return catalog_only, oversized
 
 
@@ -311,6 +324,30 @@ def _apply_half_downgrade(
         else:
             out.append(layout)
     return out
+
+
+def _settle_halves(
+    layouts: List[CuttingLayout],
+    primary: ResolvedMaterial,
+    half_spec: Optional[BinSpec],
+    cutting_params: CuttingParameters,
+    seed: int,
+    min_rect_size: float,
+    exact_config: Optional[ExactConfig] = None,
+) -> List[CuttingLayout]:
+    """The half downgrade, then its inverse.
+
+    Each sheet is downgraded on its own, so two of them can both become halves;
+    the merge buys the one board that pair was cut from instead.
+    """
+    return merge_half_pairs(
+        _apply_half_downgrade(
+            layouts, half_spec, cutting_params, seed, min_rect_size, exact_config
+        ),
+        [_board_spec(primary)],
+        cutting_params,
+        min_rect_size=min_rect_size,
+    )
 
 
 def optimize_pool(
@@ -357,8 +394,14 @@ def optimize_pool(
             half_spec,
         )
         return (
-            _apply_half_downgrade(
-                layouts, half_spec, cutting_params, seed, min_rect_size, exact_config
+            _settle_halves(
+                layouts,
+                primary,
+                half_spec,
+                cutting_params,
+                seed,
+                min_rect_size,
+                exact_config,
             ),
             unplaced,
         )
@@ -387,8 +430,14 @@ def optimize_pool(
             candidates, key=lambda c: _catalog_waste_score(c[0], primary.key)
         )
     return (
-        _apply_half_downgrade(
-            layouts, half_spec, cutting_params, seed, min_rect_size, exact_config
+        _settle_halves(
+            layouts,
+            primary,
+            half_spec,
+            cutting_params,
+            seed,
+            min_rect_size,
+            exact_config,
         ),
         unplaced,
     )
