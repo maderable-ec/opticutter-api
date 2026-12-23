@@ -20,6 +20,8 @@ objective, in stages:
    its half sibling (same ``key``, ``half_board=True``, cheaper) is swapped —
    guaranteed parity with the old post-hoc `apply_half_boards` even when the
    search itself didn't pick the half bin.
+5. **Half merge**: the inverse, two halves of one board joined back into it
+   whenever the board bills no more (``merge_half_pairs``).
 
 The CP-SAT endgame (``exact.py``) plugs into 2 and 3: it decides exactly whether
 a tail closes in one more bin, and it can open a bin with the densest fill that
@@ -39,7 +41,7 @@ only reorders exploration to yield alternative solutions on demand.
 
 import math
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from src.cutting import constructors as _py_constructors
@@ -57,6 +59,7 @@ from src.cutting.lanes import lane_plan
 from src.cutting.models import BinSpec, CuttingLayout, Piece, PlacedPiece
 from src.cutting.packer import expand_pieces
 from src.cutting.parameters import CuttingParameters
+from src.cutting.sheet_check import realize_sheet
 
 # Bump whenever the search produces different geometry for the same inputs, so
 # the orchestrator can salt its cache hash and never serve stale layouts.
@@ -113,8 +116,11 @@ from src.cutting.parameters import CuttingParameters
 # strictly less. The beam decides the partition one sheet at a time and cannot
 # see a global width argument, which is what a furniture cut list mostly is.
 # The reference case is ``PREORDER_132`` in ``tests/unit/test_cutting_search.py``:
-# 54 pieces we billed as 3 whole boards that fit on 2 + 1/2.
-ENGINE_VERSION = 14
+# 54 pieces we billed as 3 whole boards that fit on 2 + 1/2; 15 = two halves of
+# the same board are joined back into the whole one when that bills no more
+# (``merge_half_pairs``). Only plans that closed on a pair of halves move.
+# The reference case is ``PREORDER_1091`` in ``tests/unit/test_cutting_search.py``.
+ENGINE_VERSION = 15
 
 # A half bin is only worth opening near the end of a job: gate it by remaining
 # area so early states don't waste decodes on fills the cost objective would
@@ -1315,6 +1321,89 @@ def _recut(
     ]
 
 
+def merge_half_pairs(
+    layouts: List[CuttingLayout],
+    bins: Sequence[BinSpec],
+    params: CuttingParameters,
+    *,
+    min_rect_size: float = 0.1,
+) -> List[CuttingLayout]:
+    """Joins two halves of the same board into the whole one, when it bills no more.
+
+    The inverse of the half downgrade, and the search has no other way to reach
+    it. Two halves cost more than their board (the half carries a markup), yet
+    the beam only ever compares fills it managed to build: on a tight cut list no
+    constructor packs the whole board, so the choice it sees is "two halves or
+    two boards" and it rightly takes the halves. Whatever two halves hold also
+    fits the board they were cut from, though -- the second pair of inner trims
+    is wider than the blade that separates them -- so the plan is in hand, and
+    only needs to be written down. At equal cost the board still wins: one sheet
+    to handle instead of two.
+
+    No piece is re-packed. The second half is slid flush against the first, which
+    gathers what the inner trims wasted into a single leftover, and
+    ``realize_sheet`` derives the cuts and refuses anything the saw cannot cut
+    (without trims there may be no room for the blade). A refusal keeps the pair.
+    """
+    wholes = {s.key: s for s in bins if not s.half_board and s.count is None}
+    out = list(layouts)
+    i = 0
+    while i < len(out):
+        for j in range(i + 1, len(out)):
+            whole = wholes.get(out[i].material.id)
+            merged = whole and _join_halves(
+                out[i], out[j], whole, params, min_rect_size=min_rect_size
+            )
+            if merged:
+                out[i] = merged
+                del out[j]
+                break
+        i += 1
+    if len(out) == len(layouts):
+        return layouts
+    return [replace(layout, sheet_number=n) for n, layout in enumerate(out, start=1)]
+
+
+def _join_halves(
+    first: CuttingLayout,
+    second: CuttingLayout,
+    whole: BinSpec,
+    params: CuttingParameters,
+    *,
+    min_rect_size: float,
+) -> Optional[CuttingLayout]:
+    """``first`` and ``second`` on one ``whole`` board, or ``None``."""
+    a, b = first.material, second.material
+    if not (a.half_board and b.half_board and a.id == b.id == whole.key):
+        return None
+    if not first.placed_pieces or not second.placed_pieces:
+        return None
+    if whole.cost_per_unit > a.cost_per_unit + b.cost_per_unit + 1e-6:
+        return None
+    # The halved axis is the one on which the half is shorter than its board;
+    # which one that is belongs to the material's policy, not to this layer.
+    dx = dy = 0.0
+    if a.width < whole.width:
+        dx = (
+            max(pp.x + pp.width for pp in first.placed_pieces)
+            + params.kerf
+            - min(pp.x for pp in second.placed_pieces)
+        )
+    else:
+        dy = (
+            max(pp.y + pp.height for pp in first.placed_pieces)
+            + params.kerf
+            - min(pp.y for pp in second.placed_pieces)
+        )
+    placed = list(first.placed_pieces) + [
+        replace(pp, x=pp.x + dx, y=pp.y + dy) for pp in second.placed_pieces
+    ]
+    joined, _ = realize_sheet(
+        whole.to_material(), placed, params, min_rect_size=min_rect_size
+    )
+    return joined
+
+
 def _half_repartition_repair(
     pieces: List[Piece],
     bins: List[BinSpec],
@@ -1625,12 +1714,16 @@ def optimize_bins(
         )
         if rebalanced is not None and _plan_cost(rebalanced) < _plan_cost(layouts):
             layouts = rebalanced
+        # Read before the merge: joining two halves averages their fill, and the
+        # lane plan's gate must keep firing on the plans it always fired on.
+        emptiest = _emptiest_sheet(layouts)
+        layouts = merge_half_pairs(layouts, bins, params, min_rect_size=min_rect_size)
         # Last, and outside the search on purpose: a complete plan built from
         # full-height lanes. It answers the question the beam cannot ask --
         # which lanes go on which sheet -- and it is adopted only when it bills
         # strictly less, so it can never displace a partition the search found
         # (the hazard a cheaper bin inside the beam does carry).
-        if _emptiest_sheet(layouts) < _LANE_PLAN_GATE:
+        if emptiest < _LANE_PLAN_GATE:
             lanes = lane_plan(
                 placeable,
                 bins,
@@ -1640,7 +1733,9 @@ def optimize_bins(
                 min_rect_size=min_rect_size,
             )
             if lanes is not None:
-                candidate = _to_layouts(lanes)
+                candidate = merge_half_pairs(
+                    _to_layouts(lanes), bins, params, min_rect_size=min_rect_size
+                )
                 placed = sum(len(layout.placed_pieces) for layout in candidate)
                 # A candidate that dropped a piece is a bug, not a cheaper plan.
                 if placed == len(placeable) and _plan_cost(candidate) < _plan_cost(
