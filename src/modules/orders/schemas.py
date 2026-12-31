@@ -305,6 +305,9 @@ class OrderPieceResponse(CamelModel):
     edges: Optional[dict] = Field(
         default=None, description="Edge banding spec (nominal sides + product)"
     )
+    work_text: Optional[str] = Field(
+        default=None, description="Workshop work, as the shop reads it (null = none)"
+    )
     hinging_code: Optional[str] = Field(
         default=None, description="Abisagrado: workshop code (null = no such work)"
     )
@@ -584,6 +587,9 @@ class PlacedPieceResponse(CamelModel):
     rotated: bool
     edges: Optional[dict] = Field(
         default=None, description="Geometric edge-banded sides (as drawn)"
+    )
+    work_text: Optional[str] = Field(
+        default=None, description="Workshop work, as the shop reads it (null = none)"
     )
     hinging_code: Optional[str] = Field(
         default=None, description="Abisagrado: workshop code (null = no such work)"

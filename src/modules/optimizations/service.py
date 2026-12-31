@@ -143,7 +143,7 @@ _SIDE_ORDER = ("top", "bottom", "left", "right")
 def _requirement_dump(requirement: Requirement) -> dict:
     """A requirement as the hash and the cached payload both see it.
 
-    The workshop codes are always left out, ``special_edges`` whenever it is
+    The workshop codes and works are always left out, ``special_edges`` whenever it is
     empty, ``hard_edge_cut`` while it is on and ``assembly_allowance`` while it
     is off -- the device ``skip_trim`` uses in ``_compute_hash``: a piece at
     those defaults dumps byte-identically to what it did before the fields
@@ -151,7 +151,7 @@ def _requirement_dump(requirement: Requirement) -> dict:
     carries ``hard_edge_cut: false`` into the payload, and a layer of an
     assembly ``assembly_allowance: true``, which is how the order freezes them.
     """
-    exclude = set(WORKSHOP_CODE_FIELDS)
+    exclude = {"work", *WORKSHOP_CODE_FIELDS}
     if not requirement.special_edges:
         exclude.add("special_edges")
     if requirement.hard_edge_cut:
@@ -329,7 +329,7 @@ def _codes_source(request: OptimizeRequest) -> Tuple[List[dict], Dict[str, str]]
     cut list, and each material's anchor (a pooled retazo cuts its anchor's
     pieces), as ``with_piece_workshop_codes`` takes them."""
     return (
-        [r.model_dump() for r in request.requirements],
+        [{**r.model_dump(), "work_text": r.work_text} for r in request.requirements],
         {m.key: getattr(m, "pool_key", None) or m.key for m in request.materials},
     )
 

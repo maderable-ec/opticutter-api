@@ -177,11 +177,16 @@ def payload_reads_by_length(payload: Mapping) -> bool:
     return payload.get("edge_notation") == EDGE_NOTATION_BY_LENGTH
 
 
+# Between two works of one piece (``Requirement.work_text``).
+WORK_SEP = " · "
+
 # How each workshop code is named where it is printed, in printing order. Keyed
-# by the requirement's own field names (``WORKSHOP_CODE_FIELDS``). The web's
+# by the field names of ``WORKSHOP_TEXT_FIELDS``; ``work_text`` goes bare, since
+# its codes already say the work (``2P (L)``, ``RAN 3MM``). The web's
 # ``workshopCodesLine`` writes the same words, so the PDF, the order detail and
 # the operator's board all read alike.
 _WORKSHOP_CODE_ABBR = (
+    ("work_text", ""),
     ("hinging_code", "Abis"),
     ("grooving_code", "Ran"),
     ("assembly_code", "Ens"),
@@ -192,14 +197,14 @@ _WORKSHOP_CODE_ABBR = (
 def workshop_codes_line(codes: Mapping[str, Optional[str]], sep: str = " · ") -> str:
     """The workshop codes of a piece as one line.
 
-    ``'Abis X1 · Ran R2 · Ens E3 · Div D1'``: abisagrado, ranurado, ensamble,
-    división, in that order. Only the codes present are written, each after the
-    service it belongs to -- a code alone would not say whether the piece is
-    hinged or grooved. Returns ``''`` for a piece with none. ``sep`` as in
+    ``'2P (L) · Ens E3'``: the works as typed, then the codes of a cut list from
+    before them (``'Abis X1 · Ran R2 · Div D1'``) and the assembly's. Only what
+    is present is written, each code after the service it belongs to -- alone it
+    would not say whether the piece is hinged or grooved. Returns ``''`` for a piece with none. ``sep`` as in
     ``edge_notation``.
     """
     return sep.join(
-        f"{abbr} {codes[field]}"
+        f"{abbr} {codes[field]}".strip().replace(WORK_SEP, sep)
         for field, abbr in _WORKSHOP_CODE_ABBR
         if codes.get(field)
     )

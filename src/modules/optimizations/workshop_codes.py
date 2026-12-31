@@ -1,7 +1,7 @@
 """Each placed piece's workshop codes, laid over a plan from its own cut list.
 
-The codes (abisagrado, ranurado, ensamble, división) never enter the hash nor
-the cached payload (``WORKSHOP_CODE_FIELDS``): a cache hit would hand back
+What the shop reads on a piece (its works and codes, ``WORKSHOP_TEXT_FIELDS``)
+never enters the hash nor the cached payload: a cache hit would hand back
 another request's. So whoever needs them on a placed piece puts them back from
 the request it is answering -- the order when it freezes its cutting plan, and
 the ``/optimize`` response so the seller's diagram can print them under the
@@ -11,7 +11,7 @@ canto, the way the workshop canvas does.
 from typing import Dict, Iterable, List, Mapping, Optional, Tuple
 
 from src.modules.optimizations.patterns import piece_instance_ids
-from src.modules.optimizations.schemas import WORKSHOP_CODE_FIELDS, has_workshop_codes
+from src.modules.optimizations.schemas import WORKSHOP_TEXT_FIELDS, has_workshop_codes
 
 
 def workshop_codes_by_instance(
@@ -32,7 +32,7 @@ def workshop_codes_by_instance(
         entries = [(r.get("label"), r.get("quantity", 1)) for r in reqs]
         for i, uid in piece_instance_ids(entries):
             if has_workshop_codes(reqs[i]):
-                out[(key, uid)] = {f: reqs[i].get(f) for f in WORKSHOP_CODE_FIELDS}
+                out[(key, uid)] = {f: reqs[i].get(f) for f in WORKSHOP_TEXT_FIELDS}
     return out
 
 

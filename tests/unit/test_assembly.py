@@ -286,6 +286,7 @@ def _piece(id, **kw):
         can_rotate=True,
         hard_edge_cut=True,
         edges=None,
+        work_text=None,
         hinging_code=None,
         grooving_code=None,
         assembly_code=None,
