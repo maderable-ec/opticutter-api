@@ -14,6 +14,7 @@ from pydantic import (
 from pydantic.alias_generators import to_camel
 
 from src.modules.clients.schemas import ClientResponse
+from src.modules.optimizations.labels import WORK_SEP
 from src.modules.optimizations.unplaced import UnplacedReason
 from src.shared.schemas import CamelModel
 
@@ -239,7 +240,17 @@ class AdditionalServiceLine(CamelModel):
     unit_price: confloat(ge=0) = Field(
         ..., description="Unit price (seeded from the catalog default, editable)"
     )
-    quantity: PositiveInt = Field(default=1, le=10000, description="Quantity")
+    quantity: PositiveInt = Field(default=1, le=1_000_000_000, description="Quantity")
+    # The line of a service the pieces themselves carry (``PieceWork``, or an
+    # assembly): its quantity is counted off the cut list on every save, and only
+    # its price is the seller's (``service_lines``).
+    from_pieces: bool = Field(
+        default=False,
+        description=(
+            "True if the quantity is counted off the cut list (a service with "
+            "`createsWork`): it is recomputed on every save, whatever is sent"
+        ),
+    )
 
 
 class CatalogMaterialInput(CamelModel):
@@ -464,6 +475,33 @@ def validate_material_graph(materials: list, requirements: list) -> None:
             )
 
 
+class PieceWork(CamelModel):
+    """One work the shop does on a piece: what it reads, and what it bills.
+
+    ``text`` is printed as it was typed; only the workshop interprets it. The web
+    reads which service it names and how many each piece takes (``2P (L)`` is two
+    of ``P``), so nothing here parses a code: ``service_lines`` multiplies.
+    """
+
+    text: str = Field(
+        ..., min_length=1, max_length=32, description="The code, as the shop reads it"
+    )
+    service_id: Optional[int] = Field(
+        default=None,
+        description="Additional service it bills (null = work with no charge)",
+    )
+    units: PositiveInt = Field(
+        default=1,
+        le=100,
+        description="How many each piece takes; read by a `chargeBy: count` service",
+    )
+
+    @field_validator("text", mode="before")
+    @classmethod
+    def _strip(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
 class Requirement(CamelModel):
     priority: NonNegativeInt = Field(
         ..., description="Cutting priority; higher values are placed first"
@@ -540,6 +578,17 @@ class Requirement(CamelModel):
     division_code: Optional[str] = Field(
         default=None, max_length=32, description="División: workshop code"
     )
+    # The shop's work as a list (2026-12-30): what the web writes now in place of
+    # ``hinging_code`` / ``grooving_code`` / ``division_code``, so a new kind of
+    # work is a row of the services catalog and not a field here. Those three are
+    # still read, for every quote saved before. ``assembly_code`` stays apart: it
+    # names which rows go together and moves geometry. Out of the hash and of the
+    # cached payload like the codes.
+    work: List[PieceWork] = Field(
+        default_factory=list,
+        max_length=6,
+        description="Workshop work on this piece, each with the service it bills",
+    )
     # The ensamble rule of ``assembly``: the rows sharing this assembly code are
     # the layers of one assembled piece, cut alike and 5 mm large on each
     # measure. Off by default, so a quote saved before the rule (codes with no
@@ -612,6 +661,15 @@ class Requirement(CamelModel):
             self.assembly_allowance = False
         return self
 
+    @property
+    def work_text(self) -> Optional[str]:
+        """``work`` as every surface prints it (``WORKSHOP_TEXT_FIELDS``).
+
+        ``None`` for a piece with none, like a blank code: the order stores it in
+        a real column and asks with a plain ``IS NOT NULL``.
+        """
+        return WORK_SEP.join(w.text for w in self.work) or None
+
     def side_products(self) -> Dict[str, Optional[int]]:
         """The tape each banded side gets: ``{side: product_id}``.
 
@@ -649,9 +707,14 @@ WORKSHOP_CODE_FIELDS = (
 )
 
 
+# Everything the shop reads of a piece, as an order freezes it on the piece and
+# a layout shows it: the codes, plus ``Requirement.work`` flattened to one text.
+WORKSHOP_TEXT_FIELDS = ("work_text", *WORKSHOP_CODE_FIELDS)
+
+
 def has_workshop_codes(requirement: dict) -> bool:
-    """Whether a dumped requirement carries any workshop code."""
-    return any(requirement.get(f) for f in WORKSHOP_CODE_FIELDS)
+    """Whether a frozen requirement carries any work for the shop."""
+    return any(requirement.get(f) for f in WORKSHOP_TEXT_FIELDS)
 
 
 class AdjustedPiece(CamelModel):
@@ -852,7 +915,7 @@ class Material(CamelModel):
 
 class PlacedPiece(_QuietFlags):
     quiet_flags = ("adjusted",)
-    quiet_nulls = WORKSHOP_CODE_FIELDS
+    quiet_nulls = WORKSHOP_TEXT_FIELDS
 
     piece_id: str = Field(..., description="Unique identifier for the placed piece")
     x: float = Field(..., description="X position of the placed piece")
@@ -891,6 +954,7 @@ class PlacedPiece(_QuietFlags):
     # The workshop codes of the piece's cut-list row, laid over the response
     # from the request it answers (``with_piece_workshop_codes``): never in the
     # cached payload, and left out of the JSON while ``None``.
+    work_text: Optional[str] = Field(default=None, description="Workshop work")
     hinging_code: Optional[str] = Field(default=None, description="Abisagrado")
     grooving_code: Optional[str] = Field(default=None, description="Ranurado")
     assembly_code: Optional[str] = Field(default=None, description="Ensamble")

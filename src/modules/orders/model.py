@@ -798,8 +798,10 @@ class OrderPieceModel(TimestampMixin, AuditMixin, Base):
     # Piece edge banding (nominal sides + product), e.g.
     # ``{"product_id": 42, "sides": ["top", "left"]}``. Null if not banded.
     edges: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
-    # Workshop codes the seller typed on the cut list (abisagrado, ranurado,
-    # ensamble, división). NULL = no such work; a blank never reaches the table.
+    # What the shop reads of the piece: ``Requirement.work`` flattened to one text,
+    # and the codes (an order from before the works has only these). NULL = no such
+    # work; a blank never reaches the table.
+    work_text: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     hinging_code: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     grooving_code: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     assembly_code: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
@@ -886,6 +888,7 @@ class OrderPlacedPieceModel(TimestampMixin, AuditMixin, Base):
     # and not a JSON bag: the additional work's floors count these pieces in
     # SQL, and a plain ``IS NOT NULL`` is only correct on a real column (see
     # ``_is_banded`` for what the JSON version of that check does).
+    work_text: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     hinging_code: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     grooving_code: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     assembly_code: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)

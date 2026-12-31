@@ -20,7 +20,7 @@ from src.modules.notifications.emitter import (
 from src.modules.optimizations.patterns import base_label
 from src.modules.optimizations.pricing import build_pricing
 from src.modules.optimizations.schemas import (
-    WORKSHOP_CODE_FIELDS,
+    WORKSHOP_TEXT_FIELDS,
     OptimizeRequest,
     Requirement,
     has_workshop_codes,
@@ -411,7 +411,7 @@ class OrderService(BranchScopedMixin):
             **payload,
             # The workshop codes are the one thing the order must take from its
             # own request and not from the payload: they are outside the hash,
-            # so the payload never carries them (see ``WORKSHOP_CODE_FIELDS``).
+            # so the payload never carries them (see ``WORKSHOP_TEXT_FIELDS``).
             "requirements": _with_workshop_codes(
                 payload["requirements"], data.requirements
             ),
@@ -494,7 +494,7 @@ class OrderService(BranchScopedMixin):
                 # Dumped only on a layer of an assembly (``_requirement_dump``).
                 assembly_allowance=r.get("assembly_allowance", False),
                 edges=_piece_edges(r),
-                **{f: r.get(f) for f in WORKSHOP_CODE_FIELDS},
+                **{f: r.get(f) for f in WORKSHOP_TEXT_FIELDS},
             )
             for r in snapshot["requirements"]
         ]
@@ -1946,7 +1946,7 @@ def _with_workshop_codes(
     is never mutated.
     """
     return [
-        {**r, **{f: getattr(req, f) for f in WORKSHOP_CODE_FIELDS}}
+        {**r, **{f: getattr(req, f) for f in WORKSHOP_TEXT_FIELDS}}
         for r, req in zip(dumped, requirements, strict=True)
     ]
 
@@ -2129,13 +2129,13 @@ def _is_worked():
     code into ``None`` before anything is stored.
     """
     return or_(
-        *(getattr(OrderPlacedPieceModel, f).isnot(None) for f in WORKSHOP_CODE_FIELDS)
+        *(getattr(OrderPlacedPieceModel, f).isnot(None) for f in WORKSHOP_TEXT_FIELDS)
     )
 
 
 def _piece_is_worked(piece: OrderPlacedPieceModel) -> bool:
     """In-Python twin of :func:`_is_worked`, for a piece already in the session."""
-    return any(getattr(piece, f) for f in WORKSHOP_CODE_FIELDS)
+    return any(getattr(piece, f) for f in WORKSHOP_TEXT_FIELDS)
 
 
 # The piece sets ``ACTIVITY_PIECES`` names, three ways: the SQL filter the counts
@@ -2246,6 +2246,7 @@ def _piece_response(piece: OrderPlacedPieceModel) -> PlacedPieceResponse:
         original_height=piece.original_height,
         rotated=piece.rotated,
         edges=piece.edges,
+        work_text=piece.work_text,
         hinging_code=piece.hinging_code,
         grooving_code=piece.grooving_code,
         assembly_code=piece.assembly_code,

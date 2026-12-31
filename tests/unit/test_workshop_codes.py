@@ -21,7 +21,11 @@ from reportlab.lib.styles import getSampleStyleSheet
 from src.modules.optimizations.carrier import DocumentCarrier
 from src.modules.optimizations.documents import DocumentService
 from src.modules.optimizations.labels import _WORKSHOP_CODE_ABBR, workshop_codes_line
-from src.modules.optimizations.schemas import WORKSHOP_CODE_FIELDS, Requirement
+from src.modules.optimizations.schemas import (
+    WORKSHOP_CODE_FIELDS,
+    WORKSHOP_TEXT_FIELDS,
+    Requirement,
+)
 from src.modules.optimizations.service import (
     OptimizationService,
     hashable_requirements,
@@ -59,7 +63,7 @@ def _dumped(material_key="b1", label="Puerta", quantity=1, **codes) -> dict:
         "material_key": material_key,
         "label": label,
         "quantity": quantity,
-        **{f: codes.get(f) for f in WORKSHOP_CODE_FIELDS},
+        **{f: codes.get(f) for f in WORKSHOP_TEXT_FIELDS},
     }
 
 
@@ -116,10 +120,36 @@ def test_the_codes_never_reach_the_hash():
     legacy.pop("special_edges")
     legacy.pop("hard_edge_cut")
     legacy.pop("assembly_allowance")
+    legacy.pop("work")
     for field in WORKSHOP_CODE_FIELDS:
         legacy.pop(field)
         assert field not in with_codes[0]
     assert with_codes == [legacy]
+
+
+_WORK = [{"text": " 2P (L) ", "service_id": 1, "units": 2}, {"text": "RAN 3MM"}]
+
+
+def test_the_works_never_reach_the_hash_nor_the_cached_payload():
+    assert hashable_requirements([_req(work=_WORK)]) == hashable_requirements([_req()])
+    dumped = OptimizationService._dump_requirement(_req(work=_WORK), {}, {})
+    assert "work" not in dumped and "work_text" not in dumped
+
+
+def test_the_works_read_as_one_text_and_none_is_null():
+    assert _req(work=_WORK).work_text == "2P (L) · RAN 3MM"
+    assert _req().work_text is None
+
+
+def test_a_piece_with_only_a_work_is_additional_work():
+    """In the snapshot, on the placed piece and in SQL: the activity, its floors."""
+    [frozen] = _with_workshop_codes([{"material_key": "b1"}], [_req(work=_WORK)])
+    assert frozen["work_text"] == "2P (L) · RAN 3MM"
+    types = {a.type for a in _build_activities({"requirements": [frozen]})}
+    assert ActivityType.additional.value in types
+    codes = workshop_codes_by_instance([_dumped(quantity=2, work_text="2P (L)")])
+    assert {c["work_text"] for c in codes.values()} == {"2P (L)"}
+    assert "work_text IS NOT NULL" in str(_PIECE_SET_FILTERS["worked"]())
 
 
 def test_the_codes_never_reach_the_cached_payload():
@@ -156,6 +186,7 @@ def test_codes_follow_the_instance_names_within_a_group():
     assert codes[("b1", "Puerta#1")]["hinging_code"] == "B2"
     assert codes[("b1", "Puerta#2")]["hinging_code"] == "B2"
     assert codes[("b1", "Puerta#3")] == {
+        "work_text": None,
         "hinging_code": None,
         "grooving_code": "R1",
         "assembly_code": None,
@@ -307,7 +338,14 @@ def test_the_line_reads_abisagrado_ranurado_ensamble_division():
 
 def test_the_printed_names_cover_every_code_in_order():
     """One list decides the order; the abbreviations must not drift from it."""
-    assert [field for field, _ in _WORKSHOP_CODE_ABBR] == list(WORKSHOP_CODE_FIELDS)
+    assert [field for field, _ in _WORKSHOP_CODE_ABBR] == list(WORKSHOP_TEXT_FIELDS)
+
+
+def test_a_work_prints_as_typed_before_the_codes():
+    codes = {"work_text": "2P (L) · RAN 3MM", "assembly_code": "E1"}
+    assert workshop_codes_line(codes) == "2P (L) · RAN 3MM · Ens E1"
+    # The other program's label is ASCII: its separator reaches inside the works.
+    assert workshop_codes_line(codes, sep=" ") == "2P (L) RAN 3MM Ens E1"
 
 
 _CELL = getSampleStyleSheet()["BodyText"]

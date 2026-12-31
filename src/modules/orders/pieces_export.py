@@ -34,7 +34,7 @@ from src.modules.optimizations.assembly import (
 from src.modules.optimizations.cut_rules import CutRules
 from src.modules.optimizations.hard_edges import cut_size, frozen_band_types
 from src.modules.optimizations.labels import edge_notation, workshop_codes_line
-from src.modules.optimizations.schemas import WORKSHOP_CODE_FIELDS
+from src.modules.optimizations.schemas import WORKSHOP_TEXT_FIELDS
 from src.modules.orders.model import OrderPieceModel
 
 # The web import's positional layout (``CSV_COLUMNS``). Prioridad is a slot the
@@ -74,7 +74,7 @@ def piece_etiqueta(piece: OrderPieceModel, by_length: bool = False) -> str:
         width=piece.width if by_length else None,
     )
     codes = workshop_codes_line(
-        {f: getattr(piece, f) for f in WORKSHOP_CODE_FIELDS}, sep=" "
+        {f: getattr(piece, f) for f in WORKSHOP_TEXT_FIELDS}, sep=" "
     )
     return " ".join(p for p in (banding, (piece.label or "").strip(), codes) if p)
 

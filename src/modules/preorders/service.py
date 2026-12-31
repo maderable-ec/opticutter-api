@@ -6,17 +6,21 @@ from fastapi import Depends
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy.orm import Session, joinedload
 
+from src.modules.additional_services.model import AdditionalServiceModel
 from src.modules.branches.model import BranchModel
 from src.modules.branches.service import resolve_branch_for_create
 from src.modules.clients.model import ClientModel
 from src.modules.clients.service import client_label, require_phone
 from src.modules.optimizations.pricing import build_pricing
 from src.modules.optimizations.schemas import (
+    AdditionalServiceLine,
     OptimizeRequest,
     OptimizeResponse,
+    Requirement,
     validate_material_graph,
 )
 from src.modules.optimizations.service import OptimizationService
+from src.modules.optimizations.service_lines import with_piece_lines
 
 # Model only (never ``orders.service``): the listing reads the order's code, and
 # the two modules' models import neither each other nor any service.
@@ -227,9 +231,9 @@ class PreOrderService(BranchScopedMixin):
             status=PreOrderStatus.draft.value,
             materials=[m.model_dump(mode="json") for m in data.materials],
             requirements=[r.model_dump(mode="json") for r in data.requirements],
-            additional_services=[
-                s.model_dump(mode="json") for s in data.additional_services
-            ],
+            additional_services=self._service_lines(
+                data.additional_services, data.requirements
+            ),
             price_level=data.price_level,
             variant=data.variant,
             layout_adjustments=(
@@ -255,6 +259,19 @@ class PreOrderService(BranchScopedMixin):
         self.db.commit()
         self.db.refresh(preorder)
         return preorder
+
+    def _service_lines(
+        self,
+        lines: List[AdditionalServiceLine],
+        requirements: List[Requirement],
+    ) -> List[dict]:
+        """The service lines a quote is saved with, the pieces' own counted off
+        its cut list (``service_lines``) whatever quantity was sent."""
+        services = {s.id: s for s in self.db.query(AdditionalServiceModel)}
+        return [
+            s.model_dump(mode="json")
+            for s in with_piece_lines(lines, requirements, services)
+        ]
 
     def _quotable_project(self, project_id: Optional[int]) -> Optional[ProjectModel]:
         """The project a quote is made from, checked before anything is written.
@@ -436,10 +453,18 @@ class PreOrderService(BranchScopedMixin):
             preorder.materials = next_materials
             preorder.requirements = next_requirements
         preorder.layout_adjustments = next_adjustments
-        if data.additional_services is not None:
-            preorder.additional_services = [
-                s.model_dump(mode="json") for s in data.additional_services
-            ]
+        # On an edit of the cut list too: the lines its pieces carry follow it.
+        # Any other edit leaves the lines exactly as they were saved.
+        if data.additional_services is not None or data.requirements is not None:
+            preorder.additional_services = self._service_lines(
+                data.additional_services
+                if data.additional_services is not None
+                else [
+                    AdditionalServiceLine.model_validate(s)
+                    for s in preorder.additional_services or []
+                ],
+                [Requirement.model_validate(r) for r in next_requirements],
+            )
         if data.price_level is not None:
             preorder.price_level = data.price_level
         if data.variant is not None:
